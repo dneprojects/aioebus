@@ -491,7 +491,7 @@ class EbusEngine:
             return
         now = time.monotonic()
         self.meter.sent(tg.qq, now)
-        if tg.master_ack is not None:  # ACK or NAK: someone is there
+        if tg.master_ack is not None or tg.master_naks:  # ACK or NAK: someone is there
             self.present.add(tg.zz)
         fault = fault_of(tg)
         if fault is not None:

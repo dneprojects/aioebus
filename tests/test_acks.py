@@ -139,6 +139,9 @@ def test_a_refusal_shows_a_device_too():
     seen: list[AckFault] = []
     _run([HEAD + "ff", HEAD], seen.append, present=())
     assert [f.fault for f in seen] == [REFUSED, NO_ACK]
+    seen.clear()
+    _run([HEAD + "ff" + HEAD], seen.append, present=())  # NAKed, the resend unanswered
+    assert [f.fault for f in seen] == [NO_ACK]
 
 
 # -- our own telegrams: the active driver tells what went wrong ---------------
