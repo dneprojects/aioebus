@@ -161,3 +161,9 @@ def test_codec_takes_the_divisor_column():
     assert make_codec("UCH", -2).decode(b"\x05") == 10  # negative multiplies
     assert make_codec("EXP", 2).decode(bytes.fromhex("0000a040")) == 2.5
     assert make_codec("HEX:1", 10).decode(b"\x05") == "05"  # no number: ignored
+
+
+def test_bcd_takes_the_divisor_column():
+    assert decode("BCD", "25") == 25
+    assert decode("BCD", "25", divisor=10) == 2.5
+    assert decode("BCD:2", "3412", divisor=-10) == 12340

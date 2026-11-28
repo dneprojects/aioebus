@@ -3,6 +3,12 @@
 ## 0.7.24
 
 - `EbusEngine.present`: the addresses a device acknowledged at, learned from the bus (a consumer adds the devices it knows); another master's telegram nobody acknowledged to an address never heard from probes an empty one: no `AckFault`, no streak, not kept, counted in `EngineStats.probes`
+- A write whose link stalls after it went out raises `WriteUncertain` (it may still land) instead of a plain `TimeoutError`; one the destination already ACKed counts as applied
+- The winner of a withdrawn arbitration (FAILED after our cancel) is decoded passively instead of lost
+- `discover`: a phantom address (one unit on two addresses) is neither remembered nor reported missing at later starts
+- Catalog: undecided condition variants of different layout with nothing better are not guessed (none taken); BCD honors the CSV divisor
+- CDN: a file the CDN no longer has, with an old cached copy, returns that copy as no current state (asked again later)
+- `BusMeter.ack_fault` docs: counts our own telegrams too
 
 ## 0.7.23
 

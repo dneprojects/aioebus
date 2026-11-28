@@ -646,3 +646,46 @@ def test_the_buffer_charge_offset_is_written_like_the_other_b524_settings():
     for name, ids in pairs.items():
         if "w" in ids and "r" in ids:
             assert ids["w"] == "0201" + ids["r"][4:], name
+
+
+def test_undecided_variants_of_different_layout_are_not_guessed(tmp_path):
+    # two variants hang on a register value not known at load: a wrong pick
+    # would decode wrong values
+    defs = [
+        {"direction": "r", "name": "Foo", "pbsb": "b509", "id": "0d0500",
+         "conditions": ["Mode=1"], "fields": [{"name": "value", "type": "UCH"}]},
+        {"direction": "r", "name": "Foo", "pbsb": "b509", "id": "0d0500",
+         "conditions": ["Mode=2"], "fields": [{"name": "value", "type": "D2C"}]},
+        {"direction": "r", "name": "Bar", "pbsb": "b509", "id": "0d0600",
+         "conditions": ["Mode=1"], "fields": [{"name": "value", "type": "UCH"}]},
+        {"direction": "r", "name": "Bar", "pbsb": "b509", "id": "0d0600",
+         "conditions": ["Mode=2"], "fields": [{"name": "value", "type": "UCH"}]},
+        {"direction": "r", "name": "Baz", "pbsb": "b509", "id": "0d0700",
+         "conditions": ["Mode=1"], "fields": [{"name": "value", "type": "UCH"}]},
+        {"direction": "r", "name": "Baz", "pbsb": "b509", "id": "0d0700",
+         "fields": [{"name": "value", "type": "D2C"}]},
+    ]
+    (tmp_path / "15.test.json").write_text(json.dumps(defs), encoding="utf-8")
+    c = Catalog(user_dir=tmp_path)
+    run(c.load({0x15: _scan("TEST", sw="808")}))
+    got = {m.name: m.fields[0].type for m in c.messages(0x15)}
+    assert "Foo" not in got  # different layouts: no guess
+    assert got["Bar"] == "UCH"  # same layout either way
+    assert got["Baz"] == "D2C"  # the unconditional base
+
+
+def test_a_file_gone_from_the_cdn_leaves_the_old_copy_as_no_current_state(tmp_path):
+    from aioebus.cdn import CdnFiles
+    rel = "vaillant/52.vr_70.csv"
+    run(CdnFiles(cache_dir=tmp_path, fetch=FakeCdn({f"https://ebus.github.io/en/{rel}": VR70_CSV}),
+                 lang="en").text(rel))
+    old = time.time() - CACHE_MAX_AGE - 10
+    path = tmp_path / "en" / rel
+    os.utime(path, (old, old))
+
+    class Gone(FakeCdn):
+        async def __call__(self, url):
+            return ""
+
+    text, current = run(CdnFiles(cache_dir=tmp_path, fetch=Gone({}), lang="en").text_state(rel))
+    assert text == VR70_CSV and current is False

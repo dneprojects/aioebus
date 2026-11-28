@@ -259,3 +259,14 @@ def test_an_untouched_device_is_neither_scanned_nor_identified():
     assert 0xF6 not in eng.probed and 0xF6 not in asked
     assert found.devices[0xF6] is gateway and found.devices[0x08].scan == HMU
     assert found.missing == [] and 0xF6 in found.extra_addresses
+
+
+def test_a_phantom_on_a_base_address_is_neither_remembered_nor_missed():
+    # one unit answering on 0x08 and 0x18: 0x18 must not count as a known
+    # device that missed the scan at every later start
+    eng = FakeEngine({0x08: HMU, 0x18: HMU}, {0x08: _ident(), 0x18: _ident()})
+    first = run(discover(eng))
+    assert first.dropped == {0x18} and "18" not in first.remembered
+    again = run(discover(eng, remembered={**first.remembered, "18": first.remembered["08"]}))
+    assert again.dropped == {0x18} and again.missing == []
+    assert "18" not in again.remembered

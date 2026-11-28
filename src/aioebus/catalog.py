@@ -335,13 +335,16 @@ def addressed(address: int, scan: ScanResult, messages: Iterable[MessageDef],
     """A device's messages with its address stamped on. Conditions are evaluated
     against this device (``ctx``, by default its scan): a message whose condition
     is false is dropped, and where several define one command the best fit wins
-    (a matched condition over an unconditional base over an undecided one).
+    (a matched condition over an unconditional base over an undecided one);
+    undecided variants of different layout and nothing better: no telling
+    which applies, so none is taken (a wrong one would show wrong values).
     With ``keep_row_address`` a message that names its own destination keeps it
     (an ebusd CSV row with a ZZ column, e.g. a register of a module at another
     address); otherwise the device address replaces it."""
     zz = f"{address:02x}"
     ctx = ctx if ctx is not None else context_from_scan(scan)
     chosen: dict[tuple[str, str, bool, bool], tuple[int, MessageDef]] = {}
+    ambiguous: set[tuple[str, str, bool, bool]] = set()
     for m in messages:
         result = evaluate_all(m.conditions, ctx)
         if result is False:
@@ -350,8 +353,10 @@ def addressed(address: int, scan: ScanResult, messages: Iterable[MessageDef],
         key = _command(m)
         if key not in chosen or rank > chosen[key][0]:
             chosen[key] = (rank, m)
+        elif rank == 1 == chosen[key][0] and m.fields != chosen[key][1].fields:
+            ambiguous.add(key)
     return [m if keep_row_address and m.zz else replace(m, zz=zz)
-            for _, m in chosen.values()]
+            for key, (rank, m) in chosen.items() if not (rank == 1 and key in ambiguous)]
 
 
 class Catalog:

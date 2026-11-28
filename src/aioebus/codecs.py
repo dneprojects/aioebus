@@ -125,16 +125,19 @@ class NumericCodec(Codec):
 class BcdCodec(Codec):
     def __init__(self, n=1):
         super().__init__("BCD" if n == 1 else f"BCD:{n}", n)
+        self.extra_div: float | None = None  # from the CSV divisor column
 
     def decode(self, data: bytes):
         if len(data) < self.length:
             return None
-        value = 0
+        value: float = 0
         for b in reversed(data[: self.length]):  # little-endian
             hi, lo = b >> 4, b & 0x0F
             if b == 0xFF or hi > 9 or lo > 9:
                 return None
             value = value * 100 + hi * 10 + lo
+        if self.extra_div:  # ebusd: positive divides, negative multiplies
+            value = value / self.extra_div if self.extra_div > 0 else value * -self.extra_div
         return value
 
 
@@ -415,7 +418,7 @@ def make_codec(spec: str, divisor: float | None = None) -> Codec:
     ``divisor`` is the CSV divisor column (numbers only: positive divides,
     negative multiplies, on top of the base type's own divisor)."""
     codec = _make(spec)
-    if divisor and isinstance(codec, NumericCodec | FloatCodec):
+    if divisor and isinstance(codec, NumericCodec | FloatCodec | BcdCodec):
         codec.extra_div = divisor
     return codec
 

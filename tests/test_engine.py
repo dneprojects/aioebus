@@ -1172,3 +1172,62 @@ def test_scheduled_polls_give_way_to_a_busy_master():
     assert eng._yielding(busy_until + 0.5)
     # quiet again: polls go on
     assert not eng._yielding(busy_until + YIELD_WINDOW + 1)
+
+
+def _stalled_write(ack: bool):
+    """A write whose link stalls after the command went out (no more bytes, so
+    the engine's own deadline never runs): the caller's timeout ends it."""
+    async def inner():
+        link = _Link()
+        link.adapter = _EchoOnly()
+        eng = EbusEngine(link.send, link.recv, REG, allow_write=True)
+        eng.ACTIVE_DEADLINE = 0.1
+        eng.START_MARGIN = 0.0
+        task = asyncio.create_task(eng.run())
+        wtask = asyncio.create_task(eng.write(_Z1, {"Z1DayTemp": 21.5}, timeout=0.3))
+        await asyncio.sleep(0)
+        link.inject(encode_symbol(RECEIVED, SYN))
+        await asyncio.sleep(0.02)  # the command is out
+        if ack:
+            link.inject(encode_symbol(RECEIVED, ACK))
+        err = None
+        try:
+            await asyncio.wait_for(wtask, 1)
+        except Exception as exc:
+            err = exc
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+        return err
+
+    return asyncio.run(inner())
+
+
+def test_a_write_cut_off_by_a_stalled_link_is_uncertain():
+    # it may still land: "failed" would invite a resend
+    assert isinstance(_stalled_write(ack=False), WriteUncertain)
+
+
+def test_a_write_acked_before_the_link_stalled_is_applied():
+    assert _stalled_write(ack=True) is None
+
+
+def test_the_winner_of_a_withdrawn_arbitration_is_still_decoded():
+    # our cancelled START lost after all: FAILED carries the winner's first byte
+    async def inner():
+        link = _Link()
+        eng = EbusEngine(link.send, link.recv, REG)
+        task = asyncio.create_task(eng.run())
+        tg = bytes.fromhex("1038b509030d1800740003910100bb00")
+        tg = tg[:8] + bytes((crc8(escape(tg[:8])),)) + tg[9:]  # master CRC for qq 0x10
+        out = encode_symbol(FAILED, tg[0])
+        for b in tg[1:]:
+            out += encode_symbol(RECEIVED, b)
+        link.inject(out + encode_symbol(RECEIVED, SYN))
+        await asyncio.sleep(0.05)
+        assert eng.cache[value_key(BY["FlowTemp"], "FlowTemp")] == 25.0625
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(inner())

@@ -83,7 +83,10 @@ class CdnFiles:
             _LOGGER.debug("%s not fetched: %s", rel, err)
             text = None
         if not text:  # None: not reachable; "": not there (final)
-            return (stale if stale is not None else text), text == ""
+            if stale is not None:
+                # the old copy stands in, but is no current state: ask again later
+                return stale, False
+            return text, text == ""
         if rel.endswith("/"):  # a folder listing is a JSON string of names
             try:
                 listing = json.loads(text)

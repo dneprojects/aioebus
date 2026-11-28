@@ -52,7 +52,7 @@ from .scan import (
     decode_identification,
     decode_scan,
 )
-from .transport import RECEIVED, STARTED, EnhDecoder
+from .transport import FAILED, RECEIVED, STARTED, EnhDecoder
 from .values import CacheKey, message_key, value_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -432,6 +432,14 @@ class EbusEngine:
         self._queue.append(act)
         try:
             return await asyncio.wait_for(fut, timeout)
+        except TimeoutError:
+            drv = act.driver
+            if self._active is act and isinstance(drv, WriteDriver):
+                # the link stalled mid-write: the bus may still take it
+                if drv.accepted:
+                    return True  # the destination ACKed it: applied
+                raise WriteUncertain("no confirmation in time") from None
+            raise
         finally:
             # a request the caller gave up on must not go out later (a stale write
             # landing minutes after the user saw it fail)
@@ -466,6 +474,11 @@ class EbusEngine:
             # a withdrawn arbitration won anyway (its cancel came too late): the
             # bus is ours with nothing to send, so release it at once
             await self._send(RELEASE_BUS)
+            return
+        if code == FAILED and not self._buf:
+            # a withdrawn arbitration lost: the winner's address byte came with
+            # it, the rest of its telegram follows
+            self._buf.append(data)
             return
         if code != RECEIVED:
             return

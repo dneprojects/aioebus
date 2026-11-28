@@ -74,8 +74,8 @@ class BusMeter:
         return self._per_minute(sum(1 for _, a in self._sent if a == qq), now)
 
     def ack_fault(self, zz: int, lost: bool, now: float) -> None:
-        """Another master's telegram to ``zz`` was not acknowledged cleanly;
-        ``lost`` when it did not arrive at all."""
+        """A telegram to ``zz`` (another master's or ours) was not acknowledged
+        cleanly; ``lost`` when it did not arrive at all."""
         self._ack_faults.append((now, zz, lost))
         self._trim(now)
 
@@ -106,8 +106,8 @@ class BusMeter:
 
     def ack_faults_per_minute(self, now: float, addresses: Collection[int] | None = None,
                               *, lost_only: bool = False) -> float | None:
-        """Other masters' telegrams with a failed acknowledgment in the last
-        minute; only those to ``addresses`` if given, only lost ones if asked."""
+        """Telegrams (other masters' and ours) with a failed acknowledgment in
+        the last minute; only those to ``addresses`` if given, only lost ones if asked."""
         self._trim(now)
         count = sum(1 for _, zz, lost in self._ack_faults
                     if (addresses is None or zz in addresses) and (lost or not lost_only))

@@ -143,12 +143,15 @@ async def discover(
     _check_running(engine)  # an identification lost to a dropped link: try again later
     devices.update(spared)
     dropped = drop_duplicates(devices)
+    for zz in dropped:  # a phantom is no device to remember, nor to miss later
+        out.pop(f"{zz:02x}", None)
     # remember devices found beyond the base, so later setups keep scanning them; a
     # normal scan keeps one that missed this start, a deep scan (which probed
     # every address) keeps exactly what answered
     found = set(devices) - set(BASE_ADDRESSES)
     keep = sorted((found if deep else extras | found) - dropped)
-    missing = sorted(a for a in seen_before if a not in devices and a in targets)
+    missing = sorted(a for a in seen_before
+                     if a not in devices and a not in dropped and a in targets)
     return Discovery(devices, keep, out, dropped, missing)
 
 
