@@ -18,7 +18,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 
-from .acks import EMPTY_ANSWER, REFUSED, AckFault, CommandKey, fault_of
+from .acks import EMPTY_ANSWER, NO_ACK, REFUSED, AckFault, CommandKey, fault_of
 from .active import (
     CANCEL_ARBITRATION,
     DEFAULT_SOURCE,
@@ -105,6 +105,9 @@ class EngineStats:
     polls_failed: int = 0  # scheduled polls that stayed unanswered (backed off)
     writes: int = 0  # active writes performed
     yields: int = 0  # times our polls gave way to a busy master (yield_to)
+    # telegrams to an address nobody ever acknowledged at (a controller probing
+    # empty addresses): no fault, not kept
+    probes: int = 0
     last_telegram: float | None = None  # monotonic time of the last bus telegram
 
 
@@ -164,6 +167,11 @@ class EbusEngine:
         # commands lost in a row and not delivered since: how often (a command
         # that arrives again leaves; see AckFault.streak)
         self.lost_streaks: dict[CommandKey, int] = {}
+        # addresses a device acknowledged at (learned from the bus); another
+        # master's telegram nobody acknowledged to any other address probes an
+        # empty one and is no fault. A consumer adds the devices it knows (one
+        # silent since the start is still a device)
+        self.present: set[int] = set()
         # masters our scheduled polls give way to while they are busy (YIELD_*);
         # explicit reads and writes are never held
         self.yield_to: set[int] = set()
@@ -483,6 +491,8 @@ class EbusEngine:
             return
         now = time.monotonic()
         self.meter.sent(tg.qq, now)
+        if tg.master_ack is not None:  # ACK or NAK: someone is there
+            self.present.add(tg.zz)
         fault = fault_of(tg)
         if fault is not None:
             self._ack_fault(tg, fault)
@@ -552,6 +562,11 @@ class EbusEngine:
 
     def _record_fault(self, record: AckFault) -> None:
         """Count, keep and report one telegram whose acknowledgment failed."""
+        if record.fault == NO_ACK and not record.own and record.zz not in self.present:
+            # another master probing an empty address (ours read known
+            # registers only): nobody there to fail
+            self.stats.probes += 1
+            return
         key = (record.qq, record.zz, record.pbsb, record.message or "")
         if record.lost:
             streak = self.lost_streaks.get(key, 0) + 1
@@ -637,6 +652,8 @@ class EbusEngine:
             # like no answer instead of storing None and resetting the backoff
             drv.error = "empty answer"
             own_fault = EMPTY_ANSWER
+        if drv.accepted or own_fault == REFUSED:
+            self.present.add(drv.zz)
         if own_fault is not None and act.msg is not None:
             # one of our reads or writes of a known register (a scan probing an
             # empty address is no fault)

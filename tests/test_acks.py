@@ -69,8 +69,9 @@ def test_meter_counts_faults_per_device_and_lost_ones():
     assert m.ack_faults_per_minute(200.0) == 0.0  # all older than a minute
 
 
-def _run(frames: list[str], on_fault=None):
-    """Feed frames to a passive engine; its faults and the values it decoded."""
+def _run(frames: list[str], on_fault=None, present=(0x38,)):
+    """Feed frames to a passive engine that knows the devices at ``present``;
+    its faults and the values it decoded."""
     got: list[tuple[str, object]] = []
 
     async def inner():
@@ -84,6 +85,7 @@ def _run(frames: list[str], on_fault=None):
 
         eng = EbusEngine(send, queue.get, REG, on_ack_fault=on_fault,
                          on_value=lambda m, v: got.append((m.name, next(iter(v.values())))))
+        eng.present.update(present)
         await asyncio.wait_for(eng.run(), 2)
         return eng
 
@@ -113,6 +115,30 @@ def test_a_garbled_master_part_is_no_fault_and_a_failing_callback_is_harmless():
                      HEAD + "00" + ANSWER + "00"], boom)
     assert [f.fault for f in eng.ack_faults] == [NO_ACK]
     assert got == [("FlowTemp", 25.0625)]
+
+
+def test_a_probe_of_an_empty_address_is_no_fault():
+    seen: list[AckFault] = []
+    probe = "100b070400f5"  # the controller asks 0b for its identity: nobody there
+    eng, _got = _run([probe] * 4, seen.append, present=())
+    assert seen == [] and not eng.ack_faults and eng.lost_streaks == {}
+    assert eng.stats.probes == 4
+    assert eng.meter.ack_faults_per_minute(eng.stats.last_telegram) == 0.0
+
+
+def test_an_address_that_acknowledged_once_is_a_device():
+    seen: list[AckFault] = []
+    clean = HEAD + "00" + ANSWER + "00"
+    eng, _got = _run([HEAD, clean, HEAD], seen.append, present=())
+    # before 38 was heard it looked like a probe; after its ACK a loss is a fault
+    assert [(f.fault, f.streak) for f in seen] == [(NO_ACK, 1)]
+    assert eng.stats.probes == 1 and 0x38 in eng.present
+
+
+def test_a_refusal_shows_a_device_too():
+    seen: list[AckFault] = []
+    _run([HEAD + "ff", HEAD], seen.append, present=())
+    assert [f.fault for f in seen] == [REFUSED, NO_ACK]
 
 
 # -- our own telegrams: the active driver tells what went wrong ---------------

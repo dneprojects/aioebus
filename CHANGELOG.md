@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.24
+
+- `EbusEngine.present`: the addresses a device acknowledged at, learned from the bus (a consumer adds the devices it knows); another master's telegram nobody acknowledged to an address never heard from probes an empty one: no `AckFault`, no streak, not kept, counted in `EngineStats.probes`
+
 ## 0.7.23
 
 - sensoCOMFORT (ctlv3): `BufferChargeOffset` (the buffer cylinder's charge offset) is writable, as `02 01 … a2 00` like the controller's other b524 settings; bounds 0–15 K, step 1
