@@ -350,3 +350,10 @@ def test_engine_counts_what_each_other_master_sends():
     assert eng.meter.senders == {0x31}
     assert eng.meter.sent_per_minute(eng.stats.last_telegram, 0x31) is not None
     assert len(eng.meter._sent) == 2
+
+
+def test_a_device_is_heard_when_it_acknowledges_or_sends():
+    # 31 reads 38 (38 acknowledges); the controller (10) sends: 15 is there
+    eng, _got = _run([HEAD + "00" + ANSWER + "00", "100b070400f5"], present=())
+    assert set(eng.heard) == {0x38, 0x36, 0x15}  # 31 sending: its device 36
+    assert 0x0B not in eng.heard  # nobody acknowledged there

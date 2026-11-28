@@ -1231,3 +1231,10 @@ def test_the_winner_of_a_withdrawn_arbitration_is_still_decoded():
         await asyncio.wait_for(task, 1)
 
     asyncio.run(inner())
+
+
+def test_restore_never_overwrites_a_value_read_since_the_start():
+    eng = EbusEngine(registry=REG)
+    eng.cache[("38", "FlowTemp", "FlowTemp")] = 41.0  # off the bus already
+    eng.restore([(("38", "FlowTemp", "FlowTemp"), 40.5)])
+    assert eng.cache == {("38", "FlowTemp", "FlowTemp"): 41.0}

@@ -172,6 +172,10 @@ class EbusEngine:
         # empty one and is no fault. A consumer adds the devices it knows (one
         # silent since the start is still a device)
         self.present: set[int] = set()
+        # per device (its slave address): monotonic time it last showed it is
+        # there (acknowledged a telegram, or sent one as master); a consumer can
+        # tell a device gone silent while the link is fine
+        self.heard: dict[int, float] = {}
         # masters our scheduled polls give way to while they are busy (YIELD_*);
         # explicit reads and writes are never held
         self.yield_to: set[int] = set()
@@ -378,10 +382,13 @@ class EbusEngine:
         """Seed the value cache with saved values (e.g. after a restart). A value
         of a register the registry no longer has for a device it knows (retired,
         renamed) is dropped; one of a device it does not know is kept, as that
-        device may only have missed this scan."""
+        device may only have missed this scan. A value already read off the bus
+        is never overwritten."""
         known = {message_key(m) for m in self.registry.messages}
         devices = {device for device, _name in known}
         for key, value in values:
+            if key in self.cache:
+                continue  # read off the bus since the start: fresher than saved
             if key[0] not in devices or (key[0], key[1]) in known:
                 self.cache[key] = value
 
@@ -506,6 +513,9 @@ class EbusEngine:
         self.meter.sent(tg.qq, now)
         if tg.master_ack is not None or tg.master_naks:  # ACK or NAK: someone is there
             self.present.add(tg.zz)
+            self.heard[tg.zz] = now
+        if is_master(tg.qq):  # a master sending: its device is there
+            self.heard[(tg.qq + 5) & 0xFF] = now
         fault = fault_of(tg)
         if fault is not None:
             self._ack_fault(tg, fault)
@@ -667,6 +677,7 @@ class EbusEngine:
             own_fault = EMPTY_ANSWER
         if drv.accepted or own_fault == REFUSED:
             self.present.add(drv.zz)
+            self.heard[drv.zz] = time.monotonic()
         if own_fault is not None and act.msg is not None:
             # one of our reads or writes of a known register (a scan probing an
             # empty address is no fault)

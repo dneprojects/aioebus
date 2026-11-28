@@ -9,6 +9,8 @@
 - Catalog: undecided condition variants of different layout with nothing better are not guessed (none taken); BCD honors the CSV divisor
 - CDN: a file the CDN no longer has, with an old cached copy, returns that copy as no current state (asked again later)
 - `BusMeter.ack_fault` docs: counts our own telegrams too
+- `EbusEngine.heard`: per device, when it last showed it is there (acknowledged a telegram, or sent one as master), so a consumer can tell a device gone silent while the link is fine
+- `EbusEngine.restore` never overwrites a value read off the bus since the start
 
 ## 0.7.23
 
