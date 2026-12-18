@@ -527,9 +527,8 @@ class Catalog:
         zone N, as the catalog's 'climate' section declares for a device's file."""
         out: list[ClimateZone] = []
         for address, definition in self._defs.items():
-            decl = (bundled_index()["climate"].get(definition.file)
-                    if definition.source == "bundled" else None)
-            if not isinstance(decl, dict):
+            decl = declaration("climate", definition)
+            if decl is None:
                 continue
             prefix = str(decl.get("zone_prefix", ""))
             target, current, mode = decl["target"], decl["current"], decl["mode"]
@@ -594,24 +593,29 @@ class Catalog:
         declares for a device's file."""
         out: list[HotWater] = []
         for address, definition in self._defs.items():
-            decl = (bundled_index()["hot_water"].get(definition.file)
-                    if definition.source == "bundled" else None)
-            if not isinstance(decl, dict):
+            decl = declaration("hot_water", definition)
+            if decl is None:
                 continue
             msgs = self._messages.get(address, [])
             special = _dict(decl.get("special"))
             register = special.get("register", "")
-            mode_read = _find(msgs, decl["mode"], write=False)
+            mode = decl.get("mode", "")
+            mode_read = _find(msgs, mode, write=False)
             special_read = _find(msgs, register, write=False)
-            target_write = _find(msgs, decl["target"], write=True)
+            target_write = (_find(msgs, decl["target"], write=True)
+                            if decl.get("target_writable", True) else None)
+            bounds = decl.get("target_bounds")
             out.append(HotWater(
                 zz=f"{address:02x}",
                 target_read=_find(msgs, decl["target"], write=False),
                 target_write=target_write,
-                current=_find(msgs, decl["current"], write=False),
+                current=self._current(address, decl.get("current")),
                 mode_read=mode_read,
-                mode_write=_find(msgs, decl["mode"], write=True),
-                target_bounds=self.bounds(address, target_write.name) if target_write else None,
+                mode_write=_find(msgs, mode, write=True),
+                target_bounds=(
+                    (self.bounds(address, target_write.name) if target_write else None)
+                    or (tuple(float(b) for b in bounds)  # type: ignore[arg-type]
+                        if isinstance(bounds, list) and len(bounds) == 3 else None)),
                 modes=_mode_roles(decl.get("modes"), mode_read),
                 special_read=special_read,
                 special_write=_find(msgs, register, write=True),
@@ -619,6 +623,33 @@ class Catalog:
                     {k: v for k, v in special.items() if k != "register"}, special_read),
             ))
         return out
+
+    def _current(self, address: int, role: object) -> MessageDef | None:
+        """The read of a declared temperature: a name on the device itself, or
+        {"file", "name"} on the device loaded from that definition file (the
+        geoTHERM's cylinder sensor is on the heat pump, not its hot water
+        circuit)."""
+        if isinstance(role, str):
+            return _find(self._messages.get(address, []), role, write=False)
+        if isinstance(role, dict):
+            for other, definition in self._defs.items():
+                if definition.file == role.get("file"):
+                    return _find(self._messages.get(other, []), str(role.get("name")),
+                                 write=False)
+        return None
+
+
+def declaration(section: str, definition: Definition) -> dict[str, Any] | None:
+    """The catalog's declaration in a section ('climate', 'hot_water') for a
+    device: bundled files by name, CDN files by their path; an entry that is a
+    string names the entry it shares (same registers and values)."""
+    if definition.source not in ("bundled", "cdn"):
+        return None
+    entries = bundled_index()[section]
+    decl = entries.get(definition.file)
+    if isinstance(decl, str):
+        decl = entries.get(decl)
+    return decl if isinstance(decl, dict) else None
 
 
 def _find(msgs: list[MessageDef], name: str, *, write: bool) -> MessageDef | None:

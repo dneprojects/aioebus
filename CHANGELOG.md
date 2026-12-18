@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.25
+
+- Catalog: hot water and heating zones for controllers loaded from the CDN — VRC 700 family (`ctlv2`, `ctls2`, `700`, `720`, `b7v`, `bass`, `basv`) like the sensoCOMFORT; hot water of VRC 470/450/370 (mode shown only), VRC 430/392 and the geoTHERM hot water circuit (cylinder temperature from the heat pump, setpoint shown only)
+- `Catalog.hot_water`: a declaration may give the setpoint range (`target_bounds`), show the setpoint only (`target_writable`) and read the cylinder temperature on another device (`current` as `{file, name}`); an entry may share another one
+
 ## 0.7.24
 
 - `EbusEngine.present`: the addresses a device acknowledged at, learned from the bus (a consumer adds the devices it knows); another master's telegram nobody acknowledged to an address never heard from probes an empty one: no `AckFault`, no streak, not kept, counted in `EngineStats.probes`

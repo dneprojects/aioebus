@@ -65,14 +65,54 @@
                 "days": ["Timer_Monday0", "Timer_Tuesday0", "Timer_Wednesday0", "Timer_Thursday0",
                          "Timer_Friday0", "Timer_Saturday0", "Timer_Sunday0"]},
       "setback_mode": {"register": "Hc{n}AutoOffMode", "values": {"eco": "eco", "normal": "normal"}}
-    }
+    },
+    "vaillant/15.ctlv3.csv": "ctlv3.json",
+    "vaillant/15.ctlv2.csv": "ctlv3.json",
+    "vaillant/15.ctls2.csv": "ctlv3.json",
+    "vaillant/15.700.csv": "ctlv3.json",
+    "vaillant/15.720.csv": "ctlv3.json",
+    "vaillant/15.b7v.csv": "ctlv3.json",
+    "vaillant/15.bass.csv": "ctlv3.json",
+    "vaillant/15.basv.csv": "ctlv3.json"
   },
   "hot_water": {
-    "_comment": "The hot water of a controller: 'mode' its operating mode with the values for the roles off, auto (time program) and manual, 'target'/'current' the setpoint and the cylinder temperature, 'special' the special-function register with its values for no special function ('none') and a one-time charge ('boost').",
+    "_comment": "The hot water of a controller: 'mode' its operating mode with the values for the roles off, auto (time program) and manual, 'target'/'current' the setpoint and the cylinder temperature, 'special' the special-function register with its values for no special function ('none') and a one-time charge ('boost'). 'target_bounds' is the setpoint's range where no number_bounds entry gives it (CDN files), 'target_writable': false shows the setpoint without setting it, a 'current' of {file, name} is read on the device loaded from that file. Keyed by bundled file or CDN path; a string entry shares the named entry (same registers and values). Register names are checked against the CDN files (ebusd-configuration).",
     "ctlv3.json": {
       "mode": "HwcOpMode", "target": "HwcTempDesired", "current": "HwcStorageTemp",
+      "target_bounds": [35, 70, 1],
       "modes": {"off": "off", "auto": "auto", "manual": "day"},
       "special": {"register": "HwcSFMode", "none": "auto", "boost": "load"}
+    },
+    "vaillant/15.ctlv3.csv": "ctlv3.json",
+    "vaillant/15.ctlv2.csv": "ctlv3.json",
+    "vaillant/15.ctls2.csv": "ctlv3.json",
+    "vaillant/15.700.csv": "ctlv3.json",
+    "vaillant/15.720.csv": "ctlv3.json",
+    "vaillant/15.b7v.csv": "ctlv3.json",
+    "vaillant/15.bass.csv": "ctlv3.json",
+    "vaillant/15.basv.csv": "ctlv3.json",
+    "_comment_470": "VRC 470/450/370: the mode is read-only (set implicitly by the time program); 370 and the f-variants carry no mode values.",
+    "vaillant/15.470.csv": {
+      "mode": "HwcOPMode", "target": "HwcTempDesired", "current": "DisplayedHwcStorageTemp",
+      "modes": {"off": "off", "auto": "auto", "manual": "on"}
+    },
+    "vaillant/15.450.csv": "vaillant/15.470.csv",
+    "vaillant/15.370.csv": "vaillant/15.470.csv",
+    "vaillant/15.f37.csv": "vaillant/15.470.csv",
+    "vaillant/15.f45.csv": "vaillant/15.470.csv",
+    "vaillant/15.f47.csv": "vaillant/15.470.csv",
+    "vaillant/15.350.HW7102.csv": "vaillant/15.470.csv",
+    "vaillant/15.430.csv": {
+      "mode": "HwcOPMode", "target": "HwcTempDesired", "current": "DisplayedHwcStorageTemp",
+      "modes": {"off": "off", "auto": "auto", "manual": "manual"}
+    },
+    "vaillant/15.392.csv": "vaillant/15.430.csv",
+    "vaillant/15.f43.csv": "vaillant/15.430.csv",
+    "_comment_ehp": "geoTHERM (VWS/VWW) hot water circuit at 0x25: its switch-on temperature is the setpoint it reports (b504 Mode); setting it needs installer level and must stay below the stop temperature, so it is shown only. The cylinder sensor is on the heat pump (0x08).",
+    "vaillant/25.ehp.hwc.csv": {
+      "mode": "OperatingMode", "target": "StorageTempDesiredStart", "target_writable": false,
+      "current": {"file": "vaillant/08.ehp.csv", "name": "HwcTemp"},
+      "modes": {"off": "off", "auto": "auto", "manual": "on"}
     }
   },
   "number_bounds": {

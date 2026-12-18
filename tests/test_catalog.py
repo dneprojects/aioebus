@@ -7,7 +7,13 @@ import time
 import pytest
 
 from aioebus import catalog as cat
-from aioebus.catalog import Catalog, bundled_file, match_cdn_file, resolve_bundled
+from aioebus.catalog import (
+    Catalog,
+    bundled_file,
+    bundled_index,
+    match_cdn_file,
+    resolve_bundled,
+)
 from aioebus.cdn import CACHE_MAX_AGE
 from aioebus.scan import Identification, ScanResult
 
@@ -689,3 +695,90 @@ def test_a_file_gone_from_the_cdn_leaves_the_old_copy_as_no_current_state(tmp_pa
 
     text, current = run(CdnFiles(cache_dir=tmp_path, fetch=Gone({}), lang="en").text_state(rel))
     assert text == VR70_CSV and current is False
+
+
+# register names and value tables as the CDN files carry them (own minimal rows)
+VRC700_CSV = HDR + (
+    "r,,,HwcOpMode,,,,b524,02000300,,,UCH,0=off;1=auto;2=day,,\n"
+    "w,,,HwcOpMode,,,,b524,02010300,,,UCH,0=off;1=auto;2=day,,\n"
+    "r,,,HwcTempDesired,,,,b524,02000400,,,EXP,,°C,\n"
+    "w,,,HwcTempDesired,,,,b524,02010400,,,EXP,,°C,\n"
+    "r,,,HwcStorageTemp,,,,b524,02000f00,,,EXP,,°C,\n"
+    "r,,,Z1OpMode,,,,b524,02000301,,,UIN,0=off;1=auto;2=manual,,\n"
+    "w,,,Z1OpMode,,,,b524,02010301,,,UIN,0=off;1=auto;2=manual,,\n"
+    "r,,,Z1DayTemp,,,,b524,02001401,,,EXP,,°C,\n"
+    "w,,,Z1DayTemp,,,,b524,02011401,,,EXP,,°C,\n"
+    "r,,,Z1RoomTemp,,,,b524,02002801,,,EXP,,°C,\n")
+VRC470_CSV = HDR + (
+    "r,,,HwcOPMode,,,,b509,0d4200,value,,UCH,0=off;1=on;2=auto;5=load,,\n"
+    "r,,,HwcTempDesired,,,,b509,0d4100,value,,D1C,,°C,\n"
+    "w,,,HwcTempDesired,,,,b509,0e4100,value,,D1C,,°C,\n"
+    "r,,,DisplayedHwcStorageTemp,,,,b509,0d9e00,value,,D1C,,°C,\n")
+EHP_HWC_CSV = HDR + (
+    "r,,,OperatingMode,,,,b509,0d0100,value,,UCH,0=disabled;1=on;2=off;3=auto,,\n"
+    "w,,,OperatingMode,,,,b509,0e0100,value,,UCH,0=disabled;1=on;2=off;3=auto,,\n"
+    "r,,,StorageTempDesiredStart,,,,b509,0d0200,value,,D2C,,°C,\n"
+    "w,install,StorageTempDesiredStart,,,,b509,0e0200,value,,D2C,,°C,\n")
+EHP_CSV = HDR + (
+    "r,,,HwcTemp,,,,b509,0d1600,temp,,D2C,,°C,\n"
+    "u,,,HwcTemp,,,,b509,0d1600,ign,,IGN:2,,,\n")
+
+
+def _controller_cdn(**files):
+    base = "https://ebus.github.io/en/vaillant/"
+    return FakeCdn({base: json.dumps("\n".join(files)),
+                    **{base + name: text for name, text in files.items()}})
+
+
+def test_hot_water_and_zones_of_a_vrc700_from_the_cdn(tmp_path):
+    c = Catalog(cache_dir=tmp_path, fetch=_controller_cdn(**{"15.700.csv": VRC700_CSV}))
+    run(c.load({0x15: _scan("70000")}))
+    assert c.definition(0x15).file == "vaillant/15.700.csv"
+    [water] = c.hot_water()  # shares the VRC 720's declaration
+    assert (water.target_read.name, water.current.name, water.mode_read.name) == (
+        "HwcTempDesired", "HwcStorageTemp", "HwcOpMode")
+    assert water.target_write.is_write and water.mode_write.is_write
+    assert water.modes == {"off": "off", "auto": "auto", "manual": "day"}
+    assert water.target_bounds == (35.0, 70.0, 1.0)  # no number_bounds for CDN files
+    [zone] = c.zones()
+    assert (zone.n, zone.target_write.name, zone.current.name) == (1, "Z1DayTemp", "Z1RoomTemp")
+
+
+def test_hot_water_of_a_vrc470_has_a_read_only_mode(tmp_path):
+    c = Catalog(cache_dir=tmp_path, fetch=_controller_cdn(**{"15.470.csv": VRC470_CSV}))
+    run(c.load({0x15: _scan("47000")}))
+    [water] = c.hot_water()
+    assert water.current.name == "DisplayedHwcStorageTemp"
+    assert water.target_write.is_write
+    assert water.mode_read.name == "HwcOPMode" and water.mode_write is None
+    assert water.modes == {"off": "off", "auto": "auto", "manual": "on"}
+    assert water.special_read is None and water.target_bounds is None
+
+
+def test_hot_water_of_a_geotherm_reads_the_cylinder_on_the_heat_pump(tmp_path):
+    fetch = _controller_cdn(**{"08.ehp.csv": EHP_CSV, "25.ehp.hwc.csv": EHP_HWC_CSV})
+    c = Catalog(cache_dir=tmp_path, fetch=fetch)
+    run(c.load({0x08: _scan("EHP00"), 0x25: _scan("EHP00")}))
+    [water] = c.hot_water()
+    assert water.zz == "25"
+    assert water.current.name == "HwcTemp" and water.current.zz.lower() == "08"
+    assert not water.current.is_passive
+    assert water.target_read.name == "StorageTempDesiredStart"
+    assert water.target_write is None  # installer level, shown only
+    assert water.mode_write.is_write
+    assert water.modes == {"off": "off", "auto": "auto", "manual": "on"}
+
+
+def test_geotherm_hot_water_without_the_heat_pump_has_no_temperature(tmp_path):
+    c = Catalog(cache_dir=tmp_path, fetch=_controller_cdn(**{"25.ehp.hwc.csv": EHP_HWC_CSV}))
+    run(c.load({0x25: _scan("EHP00")}))
+    [water] = c.hot_water()
+    assert water.current is None and water.mode_read is not None
+
+
+def test_shared_declarations_name_an_existing_entry():
+    index = bundled_index()
+    for section in ("climate", "hot_water"):
+        for key, entry in index[section].items():
+            if isinstance(entry, str) and not key.startswith("_"):
+                assert isinstance(index[section].get(entry), dict), (section, key)

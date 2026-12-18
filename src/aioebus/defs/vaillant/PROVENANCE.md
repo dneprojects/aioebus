@@ -32,6 +32,13 @@ is a signed movement (below 0 closing), not a position, so what the controller s
 answers become values (observed on the reference installation: R6 switches the
 diverter valve with every hot water charge). Keep this when the file is generated again.
 
+The `climate` and `hot_water` sections of `index.json` also name registers of
+devices loaded from the CDN at runtime (VRC 700 family, VRC 470/430 families,
+geoTHERM hot water circuit): only which register plays which role (setpoint,
+cylinder temperature, mode) and which mode value means off, auto or manual —
+facts about the devices' interface, checked against the CDN files. No CDN text
+is stored.
+
 What is a fact vs. an expression:
 
 - Facts (free to use): a register's id, byte layout, datatype, divisor, unit and
