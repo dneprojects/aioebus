@@ -86,7 +86,9 @@ class ClimateZone:
     slot counts per weekday; ``timer_days``: the first slot of Monday..Sunday) and ``setback_mode``, whose
     ``setback_values`` name "eco" (off outside the slots) and "normal"
     (setback temperature). Missing roles are None.
-    ``modes`` names the mode values for the roles "off", "auto" and "heat"."""
+    ``modes`` names the mode values for the roles "off", "auto" and "heat".
+    ``target_manual_only``: the setpoint applies to manual heating only (the
+    time program holds its own), so in automatic mode a new one has no effect."""
     zz: str
     n: int
     target_read: MessageDef | None
@@ -112,6 +114,7 @@ class ClimateZone:
     timer_days: tuple[MessageDef | None, ...] = ()
     setback_mode: MessageDef | None = None
     setback_values: dict[str, str] = field(default_factory=dict)
+    target_manual_only: bool = False
 
 
 @dataclass
@@ -556,14 +559,13 @@ class Catalog:
                     zz=f"{address:02x}", n=n,
                     target_read=_find(msgs, f"{prefix}{n}{target}", write=False),
                     target_write=tw,
-                    current=_find(msgs, f"{prefix}{n}{current}", write=False),
+                    current=_zone_read(msgs, prefix, n, current),
                     mode_read=mode_read,
                     mode_write=mode_write,
                     shortname=_find(msgs, f"{prefix}{n}Shortname", write=False),
                     target_bounds=self.bounds(address, tw.name) if tw else None,
                     modes=_mode_roles(roles, mode_read or mode_write),
-                    setpoint=(_find(msgs, f"{prefix}{n}{setpoint}", write=False)
-                              if setpoint else None),
+                    setpoint=_zone_read(msgs, prefix, n, setpoint),
                     veto_temp=(_find(msgs, f"{prefix}{n}{veto['temp']}", write=True)
                                if veto.get("temp") else None),
                     veto_duration=(_find(msgs, f"{prefix}{n}{veto['duration']}", write=True)
@@ -585,6 +587,7 @@ class Catalog:
                                 if isinstance(days, list) and len(days) == 7 else ()),
                     setback_mode=setback_read,
                     setback_values=_mode_roles(setback.get("values"), setback_read),
+                    target_manual_only=bool(decl.get("target_manual")),
                 ))
         return out
 
@@ -659,16 +662,28 @@ def _find(msgs: list[MessageDef], name: str, *, write: bool) -> MessageDef | Non
     return next((m for m in hits if not m.is_passive), hits[0] if hits else None)
 
 
+def _zone_name(prefix: str, n: int, role: object) -> str | None:
+    """Zone n's register name for a declared role: '<prefix>N<role>', or a full
+    name given as {"name": ...} ('{n}' in it is the zone number; without it the
+    register serves the zone but is not numbered, e.g. the controller's own room
+    sensor)."""
+    if isinstance(role, str) and role:
+        return f"{prefix}{n}{role}"
+    if isinstance(role, dict) and isinstance(name := role.get("name"), str) and name:
+        return name.format(n=n)
+    return None
+
+
 def _zone_read(msgs: list[MessageDef], prefix: str, n: int, role: object) -> MessageDef | None:
-    """The read of zone n's register for a declared role name, if declared."""
-    return (_find(msgs, f"{prefix}{n}{role}", write=False)
-            if isinstance(role, str) and role else None)
+    """The read of zone n's register for a declared role, if declared."""
+    name = _zone_name(prefix, n, role)
+    return _find(msgs, name, write=False) if name else None
 
 
 def _zone_write(msgs: list[MessageDef], prefix: str, n: int, role: object) -> MessageDef | None:
-    """The write of zone n's register for a declared role name, if declared."""
-    return (_find(msgs, f"{prefix}{n}{role}", write=True)
-            if isinstance(role, str) and role else None)
+    """The write of zone n's register for a declared role, if declared."""
+    name = _zone_name(prefix, n, role)
+    return _find(msgs, name, write=True) if name else None
 
 
 def _dict(value: object) -> dict[str, Any]:

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.26
+
+- Catalog: a heating zone (thermostat) for VRC 470/450/370 and VRC 430/392 controllers from the CDN — room temperature from the controller's own sensor; the VRC 430's setpoint applies to manual heating only (`ClimateZone.target_manual_only`)
+- Catalog `climate` declarations: a role may name a full register (`{"name": ...}`, `{n}` = zone number)
+
 ## 0.7.25
 
 - Catalog: hot water and heating zones for controllers loaded from the CDN — VRC 700 family (`ctlv2`, `ctls2`, `700`, `720`, `b7v`, `bass`, `basv`) like the sensoCOMFORT; hot water of VRC 470/450/370 (mode shown only), VRC 430/392 and the geoTHERM hot water circuit (cylinder temperature from the heat pump, setpoint shown only)

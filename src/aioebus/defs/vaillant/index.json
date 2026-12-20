@@ -73,7 +73,37 @@
     "vaillant/15.720.csv": "ctlv3.json",
     "vaillant/15.b7v.csv": "ctlv3.json",
     "vaillant/15.bass.csv": "ctlv3.json",
-    "vaillant/15.basv.csv": "ctlv3.json"
+    "vaillant/15.basv.csv": "ctlv3.json",
+    "_comment_470": "VRC 470/450/370 (b509): one heating circuit with a thermostat. A role given as {\"name\": ...} is the full register name ({n}: zone number): the room temperature is the controller's own sensor, the setpoint in effect now its displayed one. Mode 'on' heats with the day setpoint all the time, 'night' with the setback one (a preset), 'summer' switches the heating off. The day setpoint also applies in the time program.",
+    "vaillant/15.470.csv": {
+      "zone_prefix": "Hc",
+      "target": "DayTemp",
+      "current": {"name": "DisplayedRoomTemp"},
+      "mode": "OPMode",
+      "setpoint": {"name": "DisplayedHc{n}RoomTempDesired"},
+      "veto": {"special": "quickveto"},
+      "modes": {"off": "summer", "auto": "auto", "heat": "on"},
+      "special": {"register": "SFMode", "none": "none", "ventilation": "onetimeventilation"},
+      "holiday": {"start": "HolidayStartPeriod", "end": "HolidayEndPeriod", "temp": "HolidayRoomTemp"}
+    },
+    "vaillant/15.450.csv": "vaillant/15.470.csv",
+    "vaillant/15.370.csv": "vaillant/15.470.csv",
+    "vaillant/15.f37.csv": "vaillant/15.470.csv",
+    "vaillant/15.f45.csv": "vaillant/15.470.csv",
+    "vaillant/15.f47.csv": "vaillant/15.470.csv",
+    "vaillant/15.350.HW7102.csv": "vaillant/15.470.csv",
+    "_comment_430": "VRC 430/392 (b509): one heating circuit; its setpoint is the one of manual heating only ('target_manual'), the time program holds its own.",
+    "vaillant/15.430.csv": {
+      "zone_prefix": "Hc",
+      "target": "ManualOPRoomTempDesired",
+      "target_manual": true,
+      "current": {"name": "DisplayedRoomTemp"},
+      "mode": "OPMode",
+      "setpoint": {"name": "DisplayedHc{n}RoomTempDesired"},
+      "modes": {"off": "off", "auto": "auto", "heat": "manual"}
+    },
+    "vaillant/15.392.csv": "vaillant/15.430.csv",
+    "vaillant/15.f43.csv": "vaillant/15.430.csv"
   },
   "hot_water": {
     "_comment": "The hot water of a controller: 'mode' its operating mode with the values for the roles off, auto (time program) and manual, 'target'/'current' the setpoint and the cylinder temperature, 'special' the special-function register with its values for no special function ('none') and a one-time charge ('boost'). 'target_bounds' is the setpoint's range where no number_bounds entry gives it (CDN files), 'target_writable': false shows the setpoint without setting it, a 'current' of {file, name} is read on the device loaded from that file. Keyed by bundled file or CDN path; a string entry shares the named entry (same registers and values). Register names are checked against the CDN files (ebusd-configuration).",

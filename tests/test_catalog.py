@@ -718,10 +718,33 @@ EHP_HWC_CSV = HDR + (
     "r,,,OperatingMode,,,,b509,0d0100,value,,UCH,0=disabled;1=on;2=off;3=auto,,\n"
     "w,,,OperatingMode,,,,b509,0e0100,value,,UCH,0=disabled;1=on;2=off;3=auto,,\n"
     "r,,,StorageTempDesiredStart,,,,b509,0d0200,value,,D2C,,°C,\n"
-    "w,install,StorageTempDesiredStart,,,,b509,0e0200,value,,D2C,,°C,\n")
+    "w,,install,StorageTempDesiredStart,,,,b509,0e0200,value,,D2C,,°C,\n")
 EHP_CSV = HDR + (
     "r,,,HwcTemp,,,,b509,0d1600,temp,,D2C,,°C,\n"
     "u,,,HwcTemp,,,,b509,0d1600,ign,,IGN:2,,,\n")
+
+
+VRC470_HC_CSV = HDR + (
+    "r,,,Hc1OPMode,,,,b509,0d2f00,value,,UCH,2=auto;3=on;4=night;5=summer,,\n"
+    "w,,,Hc1OPMode,,,,b509,0e2f00,value,,UCH,2=auto;3=on;4=night;5=summer,,\n"
+    "r,,,Hc1DayTemp,,,,b509,0d2700,value,,D1C,,°C,\n"
+    "w,,,Hc1DayTemp,,,,b509,0e2700,value,,D1C,,°C,\n"
+    "r,,,DisplayedRoomTemp,,,,b509,0d8000,value,,D2C,,°C,\n"
+    "r,,,DisplayedHc1RoomTempDesired,,,,b509,0d9600,value,,D1C,,°C,\n"
+    "r,,,Hc1SFMode,,,,b509,0d5d00,value,,UCH,0=none;6=quickveto;7=onetimeventilation,,\n"
+    "r,,,Hc1HolidayStartPeriod,,,,b509,0d1100,value,,HDA:3,,,\n"
+    "w,,,Hc1HolidayStartPeriod,,,,b509,0e1100,value,,HDA:3,,,\n"
+    "r,,,Hc1HolidayEndPeriod,,,,b509,0d1200,value,,HDA:3,,,\n"
+    "w,,,Hc1HolidayEndPeriod,,,,b509,0e1200,value,,HDA:3,,,\n"
+    "r,,,Hc1HolidayRoomTemp,,,,b509,0d4000,value,,D1C,,°C,\n"
+    "r,,,Hc2OPMode,,,,b509,0d1b00,value,,UCH,2=auto;3=on;4=night;5=summer,,\n")
+VRC430_CSV = HDR + (
+    "r,,,Hc1OPMode,,,,b509,0d2f00,value,,UCH,0=off;1=manual;2=auto,,\n"
+    "w,,,Hc1OPMode,,,,b509,0e2f00,value,,UCH,0=off;1=manual;2=auto,,\n"
+    "r,,,Hc1ManualOPRoomTempDesired,,,,b509,0d3200,value,,D1C,,°C,\n"
+    "w,,,Hc1ManualOPRoomTempDesired,,,,b509,0e3200,value,,D1C,,°C,\n"
+    "r,,,DisplayedRoomTemp,,,,b509,0d8000,value,,D2C,,°C,\n"
+    "r,,,DisplayedHc1RoomTempDesired,,,,b509,0d9600,value,,D1C,,°C,\n")
 
 
 def _controller_cdn(**files):
@@ -782,3 +805,33 @@ def test_shared_declarations_name_an_existing_entry():
         for key, entry in index[section].items():
             if isinstance(entry, str) and not key.startswith("_"):
                 assert isinstance(index[section].get(entry), dict), (section, key)
+
+
+def test_zone_of_a_vrc470(tmp_path):
+    c = Catalog(cache_dir=tmp_path, fetch=_controller_cdn(**{"15.470.csv": VRC470_HC_CSV}))
+    run(c.load({0x15: _scan("47000")}))
+    [zone] = c.zones()  # the second circuit has no setpoint of its own: no zone
+    assert (zone.zz, zone.n) == ("15", 1)
+    assert zone.target_write.name == "Hc1DayTemp" and zone.target_write.is_write
+    assert zone.current.name == "DisplayedRoomTemp"  # the controller's own sensor
+    assert zone.setpoint.name == "DisplayedHc1RoomTempDesired"
+    assert zone.mode_write.name == "Hc1OPMode"
+    assert zone.modes == {"off": "summer", "auto": "auto", "heat": "on"}
+    assert zone.special_read.name == "Hc1SFMode" and zone.special_write is None
+    assert zone.special_values == {"none": "none", "ventilation": "onetimeventilation",
+                                   "veto": "quickveto"}
+    assert zone.veto_temp is None and zone.veto_duration is None
+    assert zone.holiday_start_write.is_write and zone.holiday_end_write.is_write
+    assert zone.holiday_temp.name == "Hc1HolidayRoomTemp"
+    assert not zone.target_manual_only
+
+
+def test_zone_of_a_vrc430_sets_manual_heating_only(tmp_path):
+    c = Catalog(cache_dir=tmp_path, fetch=_controller_cdn(**{"15.430.csv": VRC430_CSV}))
+    run(c.load({0x15: _scan("43000")}))
+    [zone] = c.zones()
+    assert zone.target_write.name == "Hc1ManualOPRoomTempDesired"
+    assert zone.target_manual_only
+    assert zone.modes == {"off": "off", "auto": "auto", "heat": "manual"}
+    assert zone.current.name == "DisplayedRoomTemp"
+    assert zone.special_read is None and zone.holiday_start is None
