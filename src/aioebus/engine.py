@@ -52,6 +52,7 @@ from .scan import (
     decode_identification,
     decode_scan,
 )
+from .timing import EchoTiming
 from .transport import FAILED, RECEIVED, STARTED, EnhDecoder
 from .values import CacheKey, message_key, value_key
 
@@ -166,6 +167,9 @@ class EbusEngine:
         self.cache: dict[CacheKey, object] = {}
         self.stats = EngineStats()
         self.meter = BusMeter()  # bus load and poll rates over the last minute
+        # time from each own SEND to its echo (timing.py); measurement only
+        self.echo_timing = EchoTiming()
+        self._sent_at: float | None = None  # monotonic time of the SEND awaiting its echo
         # other masters' telegrams whose acknowledgment failed: the latest ones,
         # and a callback for each (e.g. to log it); settable after construction
         self.ack_faults: deque[AckFault] = deque(maxlen=ACK_FAULTS_KEPT)
@@ -470,10 +474,17 @@ class EbusEngine:
                 # the adapter arbitrates only at a later SYN: another master's
                 # telegram passing meanwhile is still worth decoding
                 self._passive_byte(data)
+            if code == RECEIVED and self._sent_at is not None:
+                now = time.monotonic()
+                self.echo_timing.add(now - self._sent_at, drv.zz, time.time())
+                self._sent_at = None
             # feed first: a late ACK still counts (an applied write must not be
             # reported as failed); only then give up a transaction past its time
             if out := drv.feed_events([(code, data)]):
                 await self._send(b"".join(out))  # a burst in one write
+                # a single SEND mid-telegram: the next symbol is its echo
+                single = len(out) == 1 and not drv.done and not drv.arbitrating
+                self._sent_at = time.monotonic() if single else None
             if not drv.arbitrating:
                 self._buf.clear()  # the bus is decided: what follows is not passive
             if not drv.done and time.monotonic() - self._active.started > self.ACTIVE_DEADLINE:
@@ -649,6 +660,7 @@ class EbusEngine:
             act.driver = act.make()
         act.attempts += 1
         act.started = time.monotonic()
+        self._sent_at = None  # an echo still awaited from an earlier attempt never comes
         self._active = act
         for sym in act.driver.start():
             await self._send(sym)

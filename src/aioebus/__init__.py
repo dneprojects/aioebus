@@ -72,6 +72,7 @@ from .passive import MessageRegistry, decode_raw
 from .poll import PollScheduler
 from .runner import EngineRunner
 from .scan import MANUFACTURERS, Identification, ScanResult, decode_identification, decode_scan
+from .timing import EchoTiming
 from .translations import attach_translations, slug, translation_key
 from .values import (
     CacheKey,
@@ -102,6 +103,7 @@ __all__ = [
     "Device",
     "Discovery",
     "EbusEngine",
+    "EchoTiming",
     "EngineRunner",
     "EngineStats",
     "Fetch",
@@ -166,4 +168,4 @@ __all__ = [
     "value_range",
     "values_of",
 ]
-__version__ = "0.7.28"
+__version__ = "0.7.29"

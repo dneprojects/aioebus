@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.29
+
+- `EbusEngine.echo_timing` (`EchoTiming`): time from each own byte sent to its echo — count, mean, longest, how many over 20 ms and the latest slow ones; measurement only, sending unchanged
+
 ## 0.7.28
 
 - Active telegrams byte by byte again by default: an eBUS Adapter Shield C6 restarted over and over on burst commands (`EbusEngine(burst=True)` still bursts)

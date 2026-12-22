@@ -11,6 +11,7 @@ from aioebus.frame import crc8, escape
 from aioebus.messages import parse_csv
 from aioebus.passive import MessageRegistry
 from aioebus.poll import PollScheduler
+from aioebus.timing import SLOW_ECHO, EchoTiming
 from aioebus.transport import (
     FAILED,
     RECEIVED,
@@ -1382,3 +1383,89 @@ def test_by_default_each_byte_waits_for_its_echo():
         await asyncio.wait_for(task, 1)
 
     asyncio.run(inner())
+
+
+# -- echo timing (measurement only) ------------------------------------------
+
+
+class _SlowLink(_Link):
+    """Answers the ``slow``-th write only after ``delay`` seconds."""
+
+    def __init__(self, slow: int, delay: float):
+        super().__init__()
+        self.slow, self.delay, self.n = slow, delay, 0
+
+    async def send(self, data: bytes) -> None:
+        assert self.adapter is not None
+        self.n += 1
+        resp = self.adapter.on_send(data)
+        if not resp:
+            return
+        if self.n == self.slow:
+            asyncio.get_running_loop().call_later(self.delay, self.q.put_nowait, resp)
+        else:
+            self.q.put_nowait(resp)
+
+
+def _timed_read(link: _Link, *, burst: bool = False) -> EbusEngine:
+    async def inner() -> EbusEngine:
+        eng = EbusEngine(link.send, link.recv, REG, burst=burst)
+        eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
+        task = asyncio.create_task(eng.run())
+        rtask = asyncio.create_task(eng.read(BY["FlowTemp"], timeout=1.0))
+        await asyncio.sleep(0)
+        link.inject(encode_symbol(RECEIVED, SYN))
+        assert (await asyncio.wait_for(rtask, 1))["FlowTemp"] == 25.0625
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+        return eng
+
+    return asyncio.run(inner())
+
+
+def test_each_own_byte_is_timed_from_send_to_echo():
+    cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
+    link = _Link()
+    link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
+    timing = _timed_read(link).echo_timing
+    assert timing.count == len(cmd) - 1  # ZZ..CRC; the closing ACK+SYN pair is not timed
+    assert timing.slow == 0 and timing.mean is not None and timing.mean < SLOW_ECHO
+
+
+def test_a_slow_echo_is_counted_and_kept():
+    cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
+    link = _SlowLink(slow=3, delay=0.05)  # START, ZZ, then PB waits
+    link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
+    timing = _timed_read(link).echo_timing
+    assert timing.count == len(cmd) - 1
+    assert timing.slow == 1 and timing.longest >= 0.05
+    dump = timing.as_dict()
+    assert dump["slow"] == 1 and dump["max_ms"] >= 50
+    assert [r["zz"] for r in dump["recent_slow"]] == ["38"]
+
+
+def test_a_slow_arbitration_is_not_timed():
+    # waiting for the bus is no gap inside our telegram
+    cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
+    link = _SlowLink(slow=1, delay=0.05)  # the START
+    link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
+    timing = _timed_read(link).echo_timing
+    assert timing.count == len(cmd) - 1 and timing.slow == 0
+
+
+def test_a_burst_is_not_timed():
+    cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
+    link = _Link()
+    link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
+    assert _timed_read(link, burst=True).echo_timing.count == 0
+
+
+def test_echo_timing_dump_is_rounded():
+    t = EchoTiming()
+    assert t.as_dict()["mean_ms"] is None
+    t.add(0.0041234, 0x08, 1.0)
+    t.add(0.0301234, 0x15, 2.0)
+    d = t.as_dict()
+    assert d == {"count": 2, "mean_ms": 17.12, "max_ms": 30.12, "slow": 1, "slow_ms": 20.0,
+                 "recent_slow": [{"at": 2.0, "ms": 30.12, "zz": "15"}]}
