@@ -144,6 +144,7 @@ class EbusEngine:
         on_value: Callable[[MessageDef, dict], None] | None = None,
         allow_write: bool = False,
         on_ack_fault: Callable[[AckFault], None] | None = None,
+        burst: bool = True,
     ):
         # the link; attach() binds a new one (an EngineRunner does it on reconnect)
         self._attached = send is not None and recv is not None
@@ -152,6 +153,9 @@ class EbusEngine:
         self.registry = registry if registry is not None else MessageRegistry([])
         self.scheduler = scheduler
         self.qq = qq
+        # our command goes to the adapter in one go once the bus is won (see
+        # active.py): no host latency between its bytes on the bus
+        self.burst = burst
         self._on_value = on_value
         self._allow_write = allow_write
         self._dec = EnhDecoder()
@@ -320,8 +324,9 @@ class EbusEngine:
             raise ValueError(f"{pbsb!r}: PBSB must be 4 hex digits")
         if not is_slave(zz):  # only a slave answers a read
             raise ValueError(f"{zz:#04x}: not a slave address")
-        return await self._submit(lambda: ReadDriver(zz, pbsb, msgid, self.qq), None, timeout,
-                                  answer_tries=NO_ANSWER_TRIES)
+        return await self._submit(
+            lambda: ReadDriver(zz, pbsb, msgid, self.qq, burst=self.burst), None, timeout,
+            answer_tries=NO_ANSWER_TRIES)
 
     async def scan(self, zz: int, timeout: float = DEFAULT_TIMEOUT) -> ScanResult:
         """Identify the device at an address (0704: manufacturer, id, SW, HW).
@@ -353,7 +358,8 @@ class EbusEngine:
             raise ValueError(f"{msg.name}: not a write message")
         zz = self._require_addr(msg)
         payload = msg.encode(values)
-        await self._submit(lambda: WriteDriver(zz, msg.pbsb, payload, self.qq), msg, timeout)
+        await self._submit(
+            lambda: WriteDriver(zz, msg.pbsb, payload, self.qq, burst=self.burst), msg, timeout)
 
     async def write_confirmed(self, msg: MessageDef, values: dict, *,
                               read_back: MessageDef | None = None,
@@ -397,7 +403,7 @@ class EbusEngine:
     def _read_driver(self, msg: MessageDef, request: bytes) -> Callable[[], ReadDriver]:
         """A builder of read drivers for a message (``request``: id + arguments)."""
         zz = self._require_addr(msg)
-        return lambda: ReadDriver(zz, msg.pbsb, "", self.qq, request)
+        return lambda: ReadDriver(zz, msg.pbsb, "", self.qq, request, burst=self.burst)
 
     @staticmethod
     def _require_addr(msg: MessageDef) -> int:
@@ -465,8 +471,8 @@ class EbusEngine:
                 self._passive_byte(data)
             # feed first: a late ACK still counts (an applied write must not be
             # reported as failed); only then give up a transaction past its time
-            for sym in drv.feed_events([(code, data)]):
-                await self._send(sym)
+            if out := drv.feed_events([(code, data)]):
+                await self._send(b"".join(out))  # a burst in one write
             if not drv.arbitrating:
                 self._buf.clear()  # the bus is decided: what follows is not passive
             if not drv.done and time.monotonic() - self._active.started > self.ACTIVE_DEADLINE:

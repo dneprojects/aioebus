@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.27
+
+- Active telegrams: once the bus is won, the whole command goes to the adapter in one go, so host latency leaves no gap between its bytes on the bus (`EbusEngine(burst=False)` sends byte by byte as before); a write whose burst came back garbled counts as possibly applied (`WriteUncertain`)
+
 ## 0.7.26
 
 - Catalog: a heating zone (thermostat) for VRC 470/450/370 and VRC 430/392 controllers from the CDN — room temperature from the controller's own sensor; the VRC 430's setpoint applies to manual heating only (`ClimateZone.target_manual_only`)

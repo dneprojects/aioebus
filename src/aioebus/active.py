@@ -3,8 +3,8 @@ byte-level state machine that drives one read or write. The FSM is ported from
 ebusd's protocol_direct.cpp (active-get path):
 
     arbitrate(QQ via START) -> STARTED/FAILED
-    send ZZ PB SB NN DD   (each SEND byte is echoed back as RECEIVED, verified)
-    send CRC              (echoed, verified)
+    send ZZ PB SB NN DD CRC  (in one go once the bus is won; each SEND byte is
+                              echoed back as RECEIVED and verified)
     recv master ACK (0x00) | NAK (0xff)
     recv slave: SN, SN data bytes, SCRC  (unescaped); verify CRC
     send ACK (0x00)       (echoed)
@@ -73,14 +73,19 @@ class _CommandDriver:
         broadcast: QQ FE PB SB NN DD CRC | SYN
 
     Arbitrate (START with QQ), send the command (each byte echoed back and
-    verified for collision), then follow the destination's shape. A NAKed
+    verified for collision), then follow the destination's shape. With ``burst``
+    the whole command goes to the adapter in one go once the bus is won, so the
+    host's latency between two echoes leaves no gap inside the telegram; without
+    it each byte waits for the echo of the one before. A NAKed
     command is repeated once, a slave answer failing its CRC is NAKed once so
     the slave repeats it -- as the eBUS spec (and ebusd) do. No I/O here, so it
     is fully testable against a simulated adapter; `done`/`result`/`error`
     report the outcome.
     """
 
-    def __init__(self, zz: int, pbsb: str, data: bytes, qq: int = DEFAULT_SOURCE):
+    def __init__(self, zz: int, pbsb: str, data: bytes, qq: int = DEFAULT_SOURCE, *,
+                 burst: bool = True):
+        self.burst = burst
         # the whole master part, QQ ZZ PB SB NN data CRC; arbitration puts QQ on
         # the bus, so the first send starts after it, a repeat after NAK at QQ
         self._cmd = build_master_frame(zz, pbsb, data, qq)
@@ -91,6 +96,7 @@ class _CommandDriver:
         self._dec = EnhDecoder()
         self._state = "arb"
         self._sendpos = len(escape(bytes((qq,))))  # QQ went out with START
+        self._echopos = self._sendpos  # the next command byte whose echo is due
         # the destination ACKed the command (or it was a complete broadcast): a
         # write has been applied, whatever happens to the rest of the telegram
         self.accepted = False
@@ -172,10 +178,13 @@ class _CommandDriver:
                 return self._fail(f"arbitration lost to {data:#04x}", retryable=True)
             return []  # ignore SYN/other while waiting to win
 
-        if self._state == "cmd":  # verify echo of the byte we just sent
-            if code != RECEIVED or data != self._cmd[self._sendpos - 1]:
+        if self._state == "cmd":  # verify the echo of the next byte sent
+            if code != RECEIVED or data != self._cmd[self._echopos]:
                 return self._fail("collision: echo mismatch while sending command",
                                   retryable=True)
+            self._echopos += 1
+            if self._echopos < self._sendpos:
+                return []  # more echoes of a burst to come
             return self._send_next_cmd()
 
         if self._state == "ack":  # the destination's ACK/NAK of our command
@@ -189,7 +198,7 @@ class _CommandDriver:
                 # rejected (e.g. it saw a bad CRC), so nothing was applied: send the
                 # whole master part again from QQ, without a new arbitration
                 self._cmd_repeated = True
-                self._sendpos = 0
+                self._sendpos = self._echopos = 0
                 self._state = "cmd"
                 return self._send_next_cmd()
             if code == RECEIVED and data == NAK:
@@ -214,11 +223,12 @@ class _CommandDriver:
                 return self._complete(b"")
             self._state = "ack"
             return []
-        b = self._cmd[self._sendpos]
-        self._sendpos += 1
-        if self._sendpos == len(self._cmd):
+        end = len(self._cmd) if self.burst else self._sendpos + 1
+        out = [encode_command(SEND, b) for b in self._cmd[self._sendpos:end]]
+        self._sendpos = end
+        if end == len(self._cmd):
             self.may_have_landed = True
-        return [encode_command(SEND, b)]
+        return out
 
     def _answer_byte(self, data: int) -> list[bytes]:
         # a raw SYN never occurs inside a frame: the slave did not answer and the
@@ -265,9 +275,9 @@ class ReadDriver(_CommandDriver):
     """Active read: the result is the slave's verified answer data."""
 
     def __init__(self, zz: int, pbsb: str, msgid: str, qq: int = DEFAULT_SOURCE,
-                 master_data: bytes = b""):
+                 master_data: bytes = b"", *, burst: bool = True):
         self.request = bytes.fromhex(msgid) + master_data  # id + arguments
-        super().__init__(zz, pbsb, self.request, qq)
+        super().__init__(zz, pbsb, self.request, qq, burst=burst)
 
 
 class WriteDriver(_CommandDriver):
@@ -275,8 +285,10 @@ class WriteDriver(_CommandDriver):
     includes receiving (and acknowledging) its answer before the bus is
     released; the result is True."""
 
-    def __init__(self, zz: int, pbsb: str, master_data: bytes, qq: int = DEFAULT_SOURCE):
-        super().__init__(zz, pbsb, master_data, qq)  # master_data already includes the id
+    def __init__(self, zz: int, pbsb: str, master_data: bytes, qq: int = DEFAULT_SOURCE, *,
+                 burst: bool = True):
+        # master_data already includes the id
+        super().__init__(zz, pbsb, master_data, qq, burst=burst)
         self.answer: bytes | None = None  # the slave's answer data, if any
 
     def _result(self, answer: bytes):

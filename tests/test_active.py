@@ -129,9 +129,10 @@ def test_slave_data_with_escaped_bytes():
 
 
 def test_read_command_nak_twice_fails():
-    # a NAKed command is sent once more (no new arbitration); a second NAK fails
+    # byte by byte: a NAKed command is sent once more (no new arbitration); a
+    # second NAK fails
     full = build_read_frame(ZZ, PBSB, MSGID, QQ)
-    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ, burst=False)
     drv.start()
     out = drv.feed(encode_symbol(STARTED, QQ))
     dec = EnhDecoder()
@@ -172,3 +173,47 @@ def test_garbled_nak_echo_is_a_retryable_collision():
     assert not drv.done and drv._state == "nak_echo"
     drv.feed(encode_symbol(RECEIVED, 0x12))  # not our NAK
     assert drv.done and "collision" in drv.error and drv.retryable
+
+
+def test_the_command_goes_out_in_one_burst_once_the_bus_is_won():
+    # every byte after QQ in one go, the echoes verified as they come back
+    full = build_read_frame(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    assert drv.feed(encode_symbol(RECEIVED, 0xAA)) == []  # nothing before the bus is won
+    out = drv.feed(encode_symbol(STARTED, QQ))
+    assert [d for _c, d in EnhDecoder().feed(b"".join(out))] == list(full[1:])
+    for b in full[1:]:
+        assert drv.feed(encode_symbol(RECEIVED, b)) == []  # echoes: nothing more to send
+    out = drv.feed(encode_symbol(RECEIVED, ACK))
+    assert out == [] and not drv.done  # the answer follows
+
+
+def test_a_burst_nak_repeats_the_whole_command_in_one_burst():
+    full = build_read_frame(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    drv.feed(encode_symbol(STARTED, QQ))
+    for b in full[1:]:
+        drv.feed(encode_symbol(RECEIVED, b))
+    out = drv.feed(encode_symbol(RECEIVED, 0xFF))  # NAK: again from QQ
+    assert [d for _c, d in EnhDecoder().feed(b"".join(out))] == list(full)
+    for b in full:
+        drv.feed(encode_symbol(RECEIVED, b))
+    drv.feed(encode_symbol(RECEIVED, 0xFF))  # NAKed again
+    assert drv.done and drv.error == "command NAKed by slave"
+
+
+def test_a_garbled_echo_inside_a_burst_is_a_collision():
+    full = build_read_frame(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    drv.feed(encode_symbol(STARTED, QQ))
+    drv.feed(encode_symbol(RECEIVED, full[1]))
+    out = drv.feed(encode_symbol(RECEIVED, full[2] ^ 0x01))  # e.g. a SYN cut it off
+    assert out == [] and drv.done and drv.retryable and "collision" in drv.error
+
+
+def test_a_whole_read_works_with_and_without_burst():
+    cmd = build_read_frame(ZZ, PBSB, MSGID, QQ)[len(escape(bytes((QQ,)))):]
+    for burst in (True, False):
+        drv = ReadDriver(ZZ, PBSB, MSGID, QQ, burst=burst)
+        _run(drv, FakeAdapter(cmd, _slave_wire("910100")))
+        assert drv.done and drv.error is None and drv.result == bytes.fromhex("910100")

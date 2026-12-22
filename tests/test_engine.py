@@ -1238,3 +1238,147 @@ def test_restore_never_overwrites_a_value_read_since_the_start():
     eng.cache[("38", "FlowTemp", "FlowTemp")] = 41.0  # off the bus already
     eng.restore([(("38", "FlowTemp", "FlowTemp"), 40.5)])
     assert eng.cache == {("38", "FlowTemp", "FlowTemp"): 41.0}
+
+
+# -- the command in one burst once the bus is won ---------------------------
+
+
+class _Recording(_Link):
+    """A link that also keeps each write the engine makes."""
+
+    def __init__(self):
+        super().__init__()
+        self.writes: list[bytes] = []
+
+    async def send(self, data: bytes) -> None:
+        self.writes.append(data)
+        await super().send(data)
+
+
+def test_the_command_goes_to_the_adapter_in_one_write():
+    cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
+
+    async def inner():
+        link = _Recording()
+        link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
+        eng = EbusEngine(link.send, link.recv, REG)
+        eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
+        task = asyncio.create_task(eng.run())
+        rtask = asyncio.create_task(eng.read(BY["FlowTemp"], timeout=1.0))
+        await asyncio.sleep(0)
+        link.inject(encode_symbol(RECEIVED, SYN))  # idle: the read starts
+        assert (await asyncio.wait_for(rtask, 1))["FlowTemp"] == 25.0625
+        sends = [[d for c, d in EnhDecoder().feed(w) if c == SEND] for w in link.writes]
+        assert list(cmd[1:]) in sends  # ZZ..CRC in one write, not byte by byte
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(inner())
+
+
+class _EchoesStop(_Adapter):
+    """Echoes only the first bytes of the command, then the link goes quiet."""
+
+    def __init__(self, cmd: bytes, echoed: int):
+        super().__init__(cmd, b"")
+        self.echoed = echoed
+
+    def on_send(self, sent: bytes) -> bytes:
+        out = bytearray()
+        for code, data in self._dec.feed(sent):
+            if code == START:
+                out += encode_symbol(STARTED, data)
+            elif code == SEND and self.i < self.echoed:
+                out += encode_symbol(RECEIVED, self.cmd[self.i])
+                self.i += 1
+        return bytes(out)
+
+
+def test_a_burst_cut_off_by_the_bus_ends_and_passive_decoding_goes_on():
+    # the bus cut the telegram off (no more echoes, then a SYN): the attempt
+    # ends as a collision and the engine decodes the bus passively again
+    cmd = build_read_frame(0x38, "b509", "0dab00", QQ)
+
+    async def inner():
+        link = _Link()
+        link.adapter = _EchoesStop(cmd[1:], echoed=2)
+        msg = BY["Statenumber"]
+        eng = EbusEngine(link.send, link.recv, REG,
+                         scheduler=PollScheduler([msg], base_interval=10.0))
+        eng.ACTIVE_DEADLINE = 0.05
+        task = asyncio.create_task(eng.run())
+        link.inject(encode_symbol(RECEIVED, SYN))  # idle: the poll starts
+        await asyncio.sleep(0.02)
+        assert eng._active is not None  # waiting for the missing echoes
+        link.inject(encode_symbol(RECEIVED, SYN))  # the bus went idle: cut off
+        await asyncio.sleep(0.02)
+        assert eng._active is None
+        link.inject(encode_received_frame(bytes.fromhex("3138b509030d1800740003910100bb00")))
+        await asyncio.sleep(0.02)
+        assert eng.cache[value_key(BY["FlowTemp"], "FlowTemp")] == 25.0625
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(inner())
+
+
+class _GarbledEcho(_EchoOnly):
+    """Echoes the second command byte wrong (the bus garbled it)."""
+
+    def on_send(self, data: bytes) -> bytes:
+        out = bytearray()
+        for code, value in self._dec.feed(data):
+            if code == START:
+                self.starts += 1
+                out += encode_symbol(STARTED, value)
+            elif code == SEND:
+                self.sent.append(value)
+                bad = len(self.sent) == 2
+                out += encode_symbol(RECEIVED, value ^ 0x01 if bad else value)
+        return bytes(out)
+
+
+def test_a_burst_write_with_a_garbled_echo_is_uncertain_not_resent():
+    # the whole command was with the adapter: it may have landed, so it is not
+    # sent again blindly
+    async def inner():
+        link = _Link()
+        link.adapter = adapter = _GarbledEcho()
+        eng = EbusEngine(link.send, link.recv, REG, allow_write=True)
+        eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
+        task = asyncio.create_task(eng.run())
+        wtask = asyncio.create_task(eng.write(_Z1, {"Z1DayTemp": 21.5}, timeout=1.0))
+        await asyncio.sleep(0)
+        link.inject(encode_symbol(RECEIVED, SYN))
+        with pytest.raises(WriteUncertain):
+            await asyncio.wait_for(wtask, 1)
+        assert adapter.starts == 1
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(inner())
+
+
+def test_without_burst_each_byte_waits_for_its_echo():
+    cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
+
+    async def inner():
+        link = _Recording()
+        link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
+        eng = EbusEngine(link.send, link.recv, REG, burst=False)
+        eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
+        task = asyncio.create_task(eng.run())
+        rtask = asyncio.create_task(eng.read(BY["FlowTemp"], timeout=1.0))
+        await asyncio.sleep(0)
+        link.inject(encode_symbol(RECEIVED, SYN))
+        assert (await asyncio.wait_for(rtask, 1))["FlowTemp"] == 25.0625
+        sends = [[d for c, d in EnhDecoder().feed(w) if c == SEND] for w in link.writes]
+        assert max(len(s) for s in sends) <= 2  # one command byte per write (ACK+SYN at the end)
+        eng.stop()
+        link.inject(b"")
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(inner())
