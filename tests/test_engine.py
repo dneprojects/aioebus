@@ -1261,7 +1261,7 @@ def test_the_command_goes_to_the_adapter_in_one_write():
     async def inner():
         link = _Recording()
         link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
-        eng = EbusEngine(link.send, link.recv, REG)
+        eng = EbusEngine(link.send, link.recv, REG, burst=True)
         eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
         task = asyncio.create_task(eng.run())
         rtask = asyncio.create_task(eng.read(BY["FlowTemp"], timeout=1.0))
@@ -1304,7 +1304,7 @@ def test_a_burst_cut_off_by_the_bus_ends_and_passive_decoding_goes_on():
         link = _Link()
         link.adapter = _EchoesStop(cmd[1:], echoed=2)
         msg = BY["Statenumber"]
-        eng = EbusEngine(link.send, link.recv, REG,
+        eng = EbusEngine(link.send, link.recv, REG, burst=True,
                          scheduler=PollScheduler([msg], base_interval=10.0))
         eng.ACTIVE_DEADLINE = 0.05
         task = asyncio.create_task(eng.run())
@@ -1346,7 +1346,7 @@ def test_a_burst_write_with_a_garbled_echo_is_uncertain_not_resent():
     async def inner():
         link = _Link()
         link.adapter = adapter = _GarbledEcho()
-        eng = EbusEngine(link.send, link.recv, REG, allow_write=True)
+        eng = EbusEngine(link.send, link.recv, REG, allow_write=True, burst=True)
         eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
         task = asyncio.create_task(eng.run())
         wtask = asyncio.create_task(eng.write(_Z1, {"Z1DayTemp": 21.5}, timeout=1.0))
@@ -1362,13 +1362,13 @@ def test_a_burst_write_with_a_garbled_echo_is_uncertain_not_resent():
     asyncio.run(inner())
 
 
-def test_without_burst_each_byte_waits_for_its_echo():
+def test_by_default_each_byte_waits_for_its_echo():
     cmd = build_read_frame(0x38, "b509", "0d1800", QQ)
 
     async def inner():
         link = _Recording()
         link.adapter = _Adapter(cmd[1:], _slave_wire("910100"))
-        eng = EbusEngine(link.send, link.recv, REG, burst=False)
+        eng = EbusEngine(link.send, link.recv, REG)
         eng.ACTIVE_DEADLINE, eng.START_MARGIN = 0.5, 0.0
         task = asyncio.create_task(eng.run())
         rtask = asyncio.create_task(eng.read(BY["FlowTemp"], timeout=1.0))

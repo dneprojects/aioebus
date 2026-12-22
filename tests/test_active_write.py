@@ -213,7 +213,7 @@ def test_only_a_complete_command_may_have_landed():
 def test_a_burst_write_may_have_landed_once_it_went_out():
     # the whole command is with the adapter at once: a garbled echo can no
     # longer stop its last bytes, so it is never resent blindly
-    drv = WriteDriver(0x38, "b509", MASTER, QQ)
+    drv = WriteDriver(0x38, "b509", MASTER, QQ, burst=True)
     drv.start()
     assert not drv.may_have_landed
     drv.feed(encode_symbol(STARTED, QQ))

@@ -84,7 +84,7 @@ class _CommandDriver:
     """
 
     def __init__(self, zz: int, pbsb: str, data: bytes, qq: int = DEFAULT_SOURCE, *,
-                 burst: bool = True):
+                 burst: bool = False):
         self.burst = burst
         # the whole master part, QQ ZZ PB SB NN data CRC; arbitration puts QQ on
         # the bus, so the first send starts after it, a repeat after NAK at QQ
@@ -275,7 +275,7 @@ class ReadDriver(_CommandDriver):
     """Active read: the result is the slave's verified answer data."""
 
     def __init__(self, zz: int, pbsb: str, msgid: str, qq: int = DEFAULT_SOURCE,
-                 master_data: bytes = b"", *, burst: bool = True):
+                 master_data: bytes = b"", *, burst: bool = False):
         self.request = bytes.fromhex(msgid) + master_data  # id + arguments
         super().__init__(zz, pbsb, self.request, qq, burst=burst)
 
@@ -286,7 +286,7 @@ class WriteDriver(_CommandDriver):
     released; the result is True."""
 
     def __init__(self, zz: int, pbsb: str, master_data: bytes, qq: int = DEFAULT_SOURCE, *,
-                 burst: bool = True):
+                 burst: bool = False):
         # master_data already includes the id
         super().__init__(zz, pbsb, master_data, qq, burst=burst)
         self.answer: bytes | None = None  # the slave's answer data, if any

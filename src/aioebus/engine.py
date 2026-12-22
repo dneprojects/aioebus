@@ -144,7 +144,7 @@ class EbusEngine:
         on_value: Callable[[MessageDef, dict], None] | None = None,
         allow_write: bool = False,
         on_ack_fault: Callable[[AckFault], None] | None = None,
-        burst: bool = True,
+        burst: bool = False,
     ):
         # the link; attach() binds a new one (an EngineRunner does it on reconnect)
         self._attached = send is not None and recv is not None
@@ -153,8 +153,9 @@ class EbusEngine:
         self.registry = registry if registry is not None else MessageRegistry([])
         self.scheduler = scheduler
         self.qq = qq
-        # our command goes to the adapter in one go once the bus is won (see
-        # active.py): no host latency between its bytes on the bus
+        # our command to the adapter in one go once the bus is won (see
+        # active.py); off by default: an eBUS Adapter Shield C6 (firmware
+        # 20261210) restarted by its watchdog on such bursts
         self.burst = burst
         self._on_value = on_value
         self._allow_write = allow_write

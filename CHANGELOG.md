@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.28
+
+- Active telegrams byte by byte again by default: an eBUS Adapter Shield C6 restarted over and over on burst commands (`EbusEngine(burst=True)` still bursts)
+
 ## 0.7.27
 
 - Active telegrams: once the bus is won, the whole command goes to the adapter in one go, so host latency leaves no gap between its bytes on the bus (`EbusEngine(burst=False)` sends byte by byte as before); a write whose burst came back garbled counts as possibly applied (`WriteUncertain`)

@@ -178,7 +178,7 @@ def test_garbled_nak_echo_is_a_retryable_collision():
 def test_the_command_goes_out_in_one_burst_once_the_bus_is_won():
     # every byte after QQ in one go, the echoes verified as they come back
     full = build_read_frame(ZZ, PBSB, MSGID, QQ)
-    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ, burst=True)
     assert drv.feed(encode_symbol(RECEIVED, 0xAA)) == []  # nothing before the bus is won
     out = drv.feed(encode_symbol(STARTED, QQ))
     assert [d for _c, d in EnhDecoder().feed(b"".join(out))] == list(full[1:])
@@ -190,7 +190,7 @@ def test_the_command_goes_out_in_one_burst_once_the_bus_is_won():
 
 def test_a_burst_nak_repeats_the_whole_command_in_one_burst():
     full = build_read_frame(ZZ, PBSB, MSGID, QQ)
-    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ, burst=True)
     drv.feed(encode_symbol(STARTED, QQ))
     for b in full[1:]:
         drv.feed(encode_symbol(RECEIVED, b))
@@ -204,7 +204,7 @@ def test_a_burst_nak_repeats_the_whole_command_in_one_burst():
 
 def test_a_garbled_echo_inside_a_burst_is_a_collision():
     full = build_read_frame(ZZ, PBSB, MSGID, QQ)
-    drv = ReadDriver(ZZ, PBSB, MSGID, QQ)
+    drv = ReadDriver(ZZ, PBSB, MSGID, QQ, burst=True)
     drv.feed(encode_symbol(STARTED, QQ))
     drv.feed(encode_symbol(RECEIVED, full[1]))
     out = drv.feed(encode_symbol(RECEIVED, full[2] ^ 0x01))  # e.g. a SYN cut it off
